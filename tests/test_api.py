@@ -3,8 +3,12 @@ from fastapi.testclient import TestClient
 
 from app.data import SENALES, cargar_senales
 from app.main import app
+from app.seguridad import API_KEY
 
 client = TestClient(app)
+
+# Cabecera con la API key, para los endpoints protegidos
+CABECERA = {"X-API-Key": API_KEY}
 
 # Una señal de ejemplo, válida, para las pruebas de crear/modificar/borrar
 SENAL_NUEVA = {
@@ -94,35 +98,53 @@ def test_campos_internos_no_se_exponen():
 # ---------- Crear, actualizar, borrar ----------
 
 def test_crear_senal():
-    r = client.post("/v1/senales", json=SENAL_NUEVA)
+    r = client.post("/v1/senales", json=SENAL_NUEVA, headers=CABECERA)
     assert r.status_code == 201
     assert client.get("/v1/senales/TEST001").status_code == 200
 
 
 def test_crear_duplicada_da_409():
-    client.post("/v1/senales", json=SENAL_NUEVA)
-    r = client.post("/v1/senales", json=SENAL_NUEVA)
+    client.post("/v1/senales", json=SENAL_NUEVA, headers=CABECERA)
+    r = client.post("/v1/senales", json=SENAL_NUEVA, headers=CABECERA)
     assert r.status_code == 409
 
 
 def test_crear_con_ambito_invalido_da_422():
-    r = client.post("/v1/senales", json={**SENAL_NUEVA, "scope": "Mar"})
+    r = client.post("/v1/senales", json={**SENAL_NUEVA, "scope": "Mar"}, headers=CABECERA)
     assert r.status_code == 422
 
 
 def test_put_incompleto_da_422():
-    r = client.put("/v1/senales/A001L65QRIO1", json={"name": "SOLO NOMBRE"})
+    r = client.put("/v1/senales/A001L65QRIO1", json={"name": "SOLO NOMBRE"}, headers=CABECERA)
     assert r.status_code == 422
 
 
 def test_patch_solo_cambia_lo_enviado():
-    r = client.patch("/v1/senales/A001L65QRIO1", json={"unit": "l/s"})
+    r = client.patch("/v1/senales/A001L65QRIO1", json={"unit": "l/s"}, headers=CABECERA)
     assert r.status_code == 200
     assert r.json()["unit"] == "l/s"
     assert r.json()["name"] == "CAUDAL EBRO EN MIRANDA"  # no ha cambiado
 
 
 def test_borrar_senal():
-    r = client.delete("/v1/senales/A001L65QRIO1")
+    r = client.delete("/v1/senales/A001L65QRIO1", headers=CABECERA)
     assert r.status_code == 204
     assert client.get("/v1/senales/A001L65QRIO1").status_code == 404
+
+
+# ---------- Seguridad: API key ----------
+
+def test_crear_sin_api_key_da_401():
+    r = client.post("/v1/senales", json=SENAL_NUEVA)
+    assert r.status_code == 401
+
+
+def test_borrar_con_api_key_incorrecta_da_401():
+    r = client.delete("/v1/senales/A001L65QRIO1", headers={"X-API-Key": "mala"})
+    assert r.status_code == 401
+    # y la señal sigue existiendo
+    assert client.get("/v1/senales/A001L65QRIO1").status_code == 200
+
+
+def test_lectura_no_necesita_api_key():
+    assert client.get("/v1/senales").status_code == 200

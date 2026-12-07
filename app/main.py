@@ -1,7 +1,8 @@
-from fastapi import FastAPI, HTTPException, Query, status
+from fastapi import Depends, FastAPI, HTTPException, Query, status
 
 from app.data import SENALES
 from app.models import Ambito, PaginaSenales, Senal, SenalBase, SenalPatch
+from app.seguridad import verificar_api_key
 
 app = FastAPI(
     title="API SAIH Ebro",
@@ -10,6 +11,8 @@ app = FastAPI(
 )
 
 RESPUESTA_404 = {404: {"description": "Señal no encontrada"}}
+RESPUESTA_401 = {401: {"description": "API key ausente o incorrecta"}}
+PROTEGIDO = [Depends(verificar_api_key)]
 
 
 def buscar_o_404(senal_id: str) -> dict:
@@ -50,7 +53,6 @@ def listar_senales(
     """Lista señales con filtros opcionales y paginación."""
     resultados = list(SENALES.values())
 
-    # 1) Filtrar: cada filtro solo se aplica si el usuario lo ha enviado
     if ambito:
         resultados = [s for s in resultados if s["scope"] == ambito.value]
     if categoria:
@@ -62,7 +64,6 @@ def listar_senales(
     if buscar:
         resultados = [s for s in resultados if buscar.lower() in s["name"].lower()]
 
-    # 2) Paginar: cortar la lista ya filtrada
     total = len(resultados)
     pagina = resultados[skip : skip + limit]
     return {"total": total, "skip": skip, "limit": limit, "items": pagina}
@@ -81,7 +82,8 @@ def obtener_senal(senal_id: str):
     response_model=Senal,
     status_code=status.HTTP_201_CREATED,
     tags=["Señales"],
-    responses={409: {"description": "Ya existe una señal con ese ID"}},
+    responses={409: {"description": "Ya existe una señal con ese ID"}, **RESPUESTA_401},
+    dependencies=PROTEGIDO,
 )
 def crear_senal(senal: Senal):
     """Crea una señal nueva. Devuelve 409 si el ID ya existe."""
@@ -93,7 +95,13 @@ def crear_senal(senal: Senal):
 
 # ---------- ACTUALIZAR (completa) ----------
 
-@app.put("/v1/senales/{senal_id}", response_model=Senal, tags=["Señales"], responses=RESPUESTA_404)
+@app.put(
+    "/v1/senales/{senal_id}",
+    response_model=Senal,
+    tags=["Señales"],
+    responses={**RESPUESTA_404, **RESPUESTA_401},
+    dependencies=PROTEGIDO,
+)
 def reemplazar_senal(senal_id: str, datos: SenalBase):
     """Reemplaza TODOS los campos de una señal existente."""
     senal_id = senal_id.upper()
@@ -104,7 +112,13 @@ def reemplazar_senal(senal_id: str, datos: SenalBase):
 
 # ---------- ACTUALIZAR (parcial) ----------
 
-@app.patch("/v1/senales/{senal_id}", response_model=Senal, tags=["Señales"], responses=RESPUESTA_404)
+@app.patch(
+    "/v1/senales/{senal_id}",
+    response_model=Senal,
+    tags=["Señales"],
+    responses={**RESPUESTA_404, **RESPUESTA_401},
+    dependencies=PROTEGIDO,
+)
 def modificar_senal(senal_id: str, cambios: SenalPatch):
     """Modifica SOLO los campos que se envían."""
     senal = buscar_o_404(senal_id)
@@ -118,7 +132,8 @@ def modificar_senal(senal_id: str, cambios: SenalPatch):
     "/v1/senales/{senal_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     tags=["Señales"],
-    responses=RESPUESTA_404,
+    responses={**RESPUESTA_404, **RESPUESTA_401},
+    dependencies=PROTEGIDO,
 )
 def borrar_senal(senal_id: str):
     """Elimina una señal. Devuelve 204 (sin contenido) si va bien."""
