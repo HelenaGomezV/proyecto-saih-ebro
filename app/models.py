@@ -46,3 +46,14 @@ class PaginaSenales(BaseModel):
     skip: int           # cuántas nos hemos saltado
     limit: int          # cuántas como máximo por página
     items: list[Senal]  # las señales de esta página
+
+
+class Medicion(BaseModel):
+    """Última medición de una señal, obtenida en tiempo real del SAIH Ebro."""
+    senal_id: str
+    nombre: str
+    valor: float | None
+    unidad: str | None
+    fecha: str | None
+    tendencia: str | None
+    fuente: str = "SAIH Ebro (Open Data)"

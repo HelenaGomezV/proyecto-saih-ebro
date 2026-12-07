@@ -1,3 +1,4 @@
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -148,3 +149,70 @@ def test_borrar_con_api_key_incorrecta_da_401():
 
 def test_lectura_no_necesita_api_key():
     assert client.get("/v1/senales").status_code == 200
+
+
+
+# ---------- Mediciones en tiempo real (fuente externa) ----------
+# No llamamos al SAIH de verdad: "simulamos" su respuesta con monkeypatch.
+# Así los tests no dependen de internet ni de que el SAIH funcione.
+
+class RespuestaFalsa:
+    """Imita una respuesta de httpx."""
+    def __init__(self, status_code, datos):
+        self.status_code = status_code
+        self._datos = datos
+
+    def json(self):
+        return self._datos
+
+
+def test_medicion_ok(monkeypatch):
+    monkeypatch.setenv("SAIH_API_KEY", "clave-falsa")
+    datos_saih = [{"senal": "A001L65QRIO1", "valor": "123,4", "unidades": "m3/s",
+                   "fecha": "07/12/2026 10:00", "tendencia": "estable"}]
+    monkeypatch.setattr("app.saih.httpx.get", lambda *a, **k: RespuestaFalsa(200, datos_saih))
+
+    r = client.get("/v1/senales/A001L65QRIO1/medicion")
+    assert r.status_code == 200
+    assert r.json()["valor"] == 123.4
+    assert r.json()["nombre"] == "CAUDAL EBRO EN MIRANDA"
+
+
+def test_medicion_sin_clave_saih_da_503(monkeypatch):
+    monkeypatch.delenv("SAIH_API_KEY", raising=False)
+    r = client.get("/v1/senales/A001L65QRIO1/medicion")
+    assert r.status_code == 503
+
+
+def test_medicion_saih_caido_da_503_y_lo_registra(monkeypatch, caplog):
+    monkeypatch.setenv("SAIH_API_KEY", "clave-falsa")
+
+    def saih_caido(*args, **kwargs):
+        raise httpx.ConnectError("conexión rechazada")
+
+    monkeypatch.setattr("app.saih.httpx.get", saih_caido)
+
+    r = client.get("/v1/senales/A001L65QRIO1/medicion")
+    assert r.status_code == 503
+    # comprobamos que el error quedó registrado en el log
+    assert "Error de conexión con el SAIH" in caplog.text
+
+
+def test_medicion_saih_timeout_da_503(monkeypatch):
+    monkeypatch.setenv("SAIH_API_KEY", "clave-falsa")
+
+    def saih_lento(*args, **kwargs):
+        raise httpx.ReadTimeout("demasiado lento")
+
+    monkeypatch.setattr("app.saih.httpx.get", saih_lento)
+    assert client.get("/v1/senales/A001L65QRIO1/medicion").status_code == 503
+
+
+def test_medicion_saih_error_http_da_503(monkeypatch):
+    monkeypatch.setenv("SAIH_API_KEY", "clave-falsa")
+    monkeypatch.setattr("app.saih.httpx.get", lambda *a, **k: RespuestaFalsa(500, None))
+    assert client.get("/v1/senales/A001L65QRIO1/medicion").status_code == 503
+
+
+def test_medicion_de_senal_inexistente_da_404():
+    assert client.get("/v1/senales/NOEXISTE/medicion").status_code == 404

@@ -1,8 +1,17 @@
+import logging
+
 from fastapi import Depends, FastAPI, HTTPException, Query, status
 
 from app.data import SENALES
-from app.models import Ambito, PaginaSenales, Senal, SenalBase, SenalPatch
+from app.models import Ambito, Medicion, PaginaSenales, Senal, SenalBase, SenalPatch
+from app.saih import FuenteNoDisponible, obtener_medicion
 from app.seguridad import verificar_api_key
+
+# Configura el logging: los mensajes salen en la terminal con fecha, nivel y origen
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+)
 
 app = FastAPI(
     title="API SAIH Ebro",
@@ -73,6 +82,34 @@ def listar_senales(
 def obtener_senal(senal_id: str):
     """Devuelve una señal por su ID, o 404 si no existe."""
     return buscar_o_404(senal_id)
+
+
+@app.get(
+    "/v1/senales/{senal_id}/medicion",
+    response_model=Medicion,
+    tags=["Mediciones en tiempo real"],
+    responses={
+        **RESPUESTA_404,
+        503: {"description": "El SAIH Ebro no está disponible"},
+    },
+)
+def obtener_medicion_senal(senal_id: str):
+    """Última medición de la señal, consultada en tiempo real al SAIH Ebro.
+    Devuelve 503 si el SAIH no responde o no está configurado."""
+    senal = buscar_o_404(senal_id)
+
+    try:
+        medicion = obtener_medicion(senal["id"])
+    except FuenteNoDisponible as error:
+        raise HTTPException(status_code=503, detail=str(error))
+
+    if medicion is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"El SAIH no tiene mediciones para la señal '{senal['id']}'",
+        )
+
+    return {"senal_id": senal["id"], "nombre": senal["name"], **medicion}
 
 
 # ---------- CREAR ----------
